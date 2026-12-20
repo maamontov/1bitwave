@@ -1,0 +1,33 @@
+name: Публикация 1BITWAVE 0.1.18
+on:
+  push:
+    branches: [feature/release-0.1.18-1865bd7]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Получить проверенную ветку в формате SHA-256
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/release-0.1.18-1865bd7
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить контрольные суммы
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS-0.1.18.txt
+      - name: Опубликовать проверенные сборки
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api repos/maamontov/1bitwave/git/ref/tags/v0.1.18 --jq .object.sha)" = "1865bd72c95f168c7ae660b9799c5d447d87627049dddb766467d735a9b28423"
+          gh release create v0.1.18 --repo maamontov/1bitwave --verify-tag \
+            --title "1BITWAVE 0.1.18 — Стрелы и башни Бастиона" --notes-file NOTES.md \
+            dist/1BITWAVE.apk dist/1BITWAVE.html dist/1BITWAVE-linux-x86_64.zip \
+            dist/1BITWAVE-windows-x86_64.zip dist/1BITWAVE-macos-universal.zip \
+            dist/1BITWAVE-web.zip dist/SHA256SUMS-0.1.18.txt
