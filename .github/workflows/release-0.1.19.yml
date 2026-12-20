@@ -1,0 +1,33 @@
+name: Публикация 1BITWAVE 0.1.19
+on:
+  push:
+    branches: [feature/release-0.1.19-c15760b]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Получить проверенную ветку в формате SHA-256
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/release-0.1.19-c15760b
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить контрольные суммы
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS-0.1.19.txt
+      - name: Опубликовать проверенные сборки
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api repos/maamontov/1bitwave/git/ref/tags/v0.1.19 --jq .object.sha)" = "c15760b5453b655bb87bcc598519cf0743616af3dd96942e41fbdd2d9ece40ae"
+          gh release create v0.1.19 --repo maamontov/1bitwave --verify-tag \
+            --title "1BITWAVE 0.1.19 — Новое меню и единая навигация" --notes-file NOTES.md \
+            dist/1BITWAVE.apk dist/1BITWAVE.html dist/1BITWAVE-linux-x86_64.zip \
+            dist/1BITWAVE-windows-x86_64.zip dist/1BITWAVE-macos-universal.zip \
+            dist/1BITWAVE-web.zip dist/SHA256SUMS-0.1.19.txt
