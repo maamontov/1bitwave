@@ -107,6 +107,22 @@ body {
 #status-progress::-webkit-progress-value { background: #f3edda; }
 #status-progress::-moz-progress-bar { background: #f3edda; }
 </style>
+<script>
+if (matchMedia('(pointer: coarse)').matches && screen.orientation?.lock) {
+    const lockLandscape = () => screen.orientation.lock('landscape').catch(() => {});
+    lockLandscape();
+    // Some mobile browsers only permit orientation lock in fullscreen after a gesture.
+    document.addEventListener('pointerup', async () => {
+        if (innerWidth > innerHeight || document.fullscreenElement || !document.fullscreenEnabled) return;
+        try {
+            await document.documentElement.requestFullscreen();
+            await lockLandscape();
+        } catch {
+            // The game keeps its rotate prompt if the browser blocks fullscreen.
+        }
+    }, true);
+}
+</script>
 	</head>
 	<body>
 		<canvas id="canvas">
@@ -125,7 +141,7 @@ body {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4056392,"index.wasm":37700666},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4057240,"index.wasm":37700666},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
