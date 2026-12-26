@@ -1,0 +1,138 @@
+name: Обновление сборок 1BITWAVE 0.1.21
+on:
+  push:
+    branches: [feature/rebuild-assets-0.1.21-7462e9f]
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Получить проверенную ветку
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/rebuild-assets-0.1.21-7462e9f
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить и заменить вложения
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import shutil
+          import subprocess
+          import tempfile
+          import time
+
+          repo = 'maamontov/1bitwave'
+          tag = 'v0.1.21'
+          old_hashes = {'1BITWAVE.apk': '5739e261c10a7b325c1971fa3e201c7395207551e135026c52efd14345510792', '1BITWAVE.html': '028cbb140065035d62c23f3ffbdb296d095bd4d4e13931efe39b73d835797611', '1BITWAVE-linux-x86_64.zip': '2312845adc2287eede894f68e4985951efacc28d4b1c8540a409ebb7fd6caeca', '1BITWAVE-windows-x86_64.zip': '4431479b383f8107b89482993550698316d3d2273556adc1a3355c249e4260b5', '1BITWAVE-macos-universal.zip': '00ea90f77dd33cdbfe13c51115359c5ed083d4a45b5e71c7336ee646b4fe27be', '1BITWAVE-web.zip': '4536da32fec7e69e04435cf9e7f2bc326f70a91936e1dccc0958224830db4146', 'SHA256SUMS-0.1.21.txt': '5e916091129f248466ab1ea6b06d0ec4f248533a589a0e2a45995358c2794be7'}
+          new_hashes = {'1BITWAVE.apk': '141311ec475691b844edc99192815e1e0aa0d3086c859302983cbba84d27680d', '1BITWAVE.html': '8cce1f1f78a43e16ad132237e470101195e0e891477150eec7c33ac1220d02e1', '1BITWAVE-linux-x86_64.zip': '31c6f1fc5970b4c3ecd573f634f2482304536ffd0b45698f78e435042664535e', '1BITWAVE-windows-x86_64.zip': '2412ff4e04992182ae611124016e2dcc68c6aef89c9ba98eae7a8f71aa28deaf', '1BITWAVE-macos-universal.zip': '3d64fc5887da5d2fb63c611adec01e54839e49b51ba7821fb26879df0f28fbcc', '1BITWAVE-web.zip': '7607009b16d4b25a3b077c8fda80ba793cb0721b43852c6099dad479d9917194', 'SHA256SUMS-0.1.21.txt': '294aa85dca46403f68ff20f79f2e4178a74565ea91ca9730b6409407340cc2bb'}
+          order = [n for n in new_hashes if not n.startswith('SHA256SUMS')] + ['SHA256SUMS-0.1.21.txt']
+          run_id = __import__('os').environ['GITHUB_RUN_ID']
+
+          def gh(*args):
+              return subprocess.check_output(['gh', *args], text=True)
+
+          def sha(path):
+              h = hashlib.sha256()
+              with path.open('rb') as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def release():
+              return json.loads(gh('api', f'repos/{repo}/releases/tags/{tag}'))
+
+          def rename(asset_id, name):
+              gh('api', '-X', 'PATCH', f'repos/{repo}/releases/assets/{asset_id}', '-f', f'name={name}')
+
+          def delete(asset_id):
+              gh('api', '-X', 'DELETE', f'repos/{repo}/releases/assets/{asset_id}')
+
+          def checked_assets():
+              return {a['name']: a for a in release()['assets']}
+
+          def check(asset, expected):
+              assert asset['state'] == 'uploaded' and asset['digest'] == 'sha256:' + expected
+
+          def wait_assets(names):
+              for _ in range(10):
+                  a = checked_assets()
+                  if all(n in a for n in names):
+                      return a
+                  time.sleep(2)
+              raise RuntimeError('Не найдены ожидаемые вложения')
+
+          r = release()
+          assert r.get('immutable') is False and not r['draft']
+          original = {a['name']: a for a in r['assets']}
+          assert set(original) == set(order)
+          for name in order:
+              check(original[name], old_hashes[name])
+              assert sha(pathlib.Path('dist') / name) == new_hashes[name]
+
+          pending = {n: f'pending-{run_id}-{n}' for n in order}
+          backup = {n: f'backup-{run_id}-{n}' for n in order}
+          assert not (set(pending.values()) | set(backup.values())) & set(original)
+          new_ids = {}
+          with tempfile.TemporaryDirectory() as temp:
+              tmp = pathlib.Path(temp)
+              try:
+                  for name in order:
+                      path = tmp / pending[name]
+                      shutil.copyfile(pathlib.Path('dist') / name, path)
+                      gh('release', 'upload', tag, str(path), '--repo', repo)
+                  current = wait_assets(list(pending.values()))
+                  for name in order:
+                      check(current[pending[name]], new_hashes[name])
+                      new_ids[name] = current[pending[name]]['id']
+                  # Verify the uploaded bytes before changing any canonical names.
+                  download = tmp / 'download'
+                  download.mkdir()
+                  gh('release', 'download', tag, '--repo', repo, '--pattern', f'pending-{run_id}-*', '--dir', str(download))
+                  for name in order:
+                      assert sha(download / pending[name]) == new_hashes[name]
+                  # Switch each pair in order. The checksum manifest is switched last.
+                  for name in order:
+                      rename(original[name]['id'], backup[name])
+                      rename(new_ids[name], name)
+                      check(wait_assets([name])[name], new_hashes[name])
+                  current = wait_assets(order)
+                  for name in order:
+                      check(current[name], new_hashes[name])
+              except Exception:
+                  # Restore canonical names. Preserve all originals if any rollback step fails.
+                  restored = True
+                  for name in reversed(order):
+                      try:
+                          current = checked_assets()
+                          if name in current and current[name]['id'] != original[name]['id']:
+                              rename(current[name]['id'], pending[name])
+                          current = checked_assets()
+                          if name not in current:
+                              rename(original[name]['id'], name)
+                          check(wait_assets([name])[name], old_hashes[name])
+                      except Exception:
+                          restored = False
+                  if restored:
+                      current = checked_assets()
+                      for name in order:
+                          if pending[name] in current:
+                              delete(current[pending[name]]['id'])
+                  raise
+              # Originals are retained until every canonical attachment has been verified.
+              for name in order:
+                  delete(original[name]['id'])
+              current = wait_assets(order)
+              assert set(current) == set(order)
+              for name in order:
+                  check(current[name], new_hashes[name])
+              print('Все семь вложений проверены и обновлены.')
+          PY
