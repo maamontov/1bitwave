@@ -31,7 +31,7 @@ jobs:
           if [ "$tag_type" = tag ]; then
             tag_sha=$(gh api "repos/maamontov/1bitwave/git/tags/$tag_sha" --jq .object.sha)
           fi
-          test "$tag_sha" = "cfaef8219d85827ba44c0037722d55d21f3c0f04ffd107438a0e7be6422e5a96"
+          test "$tag_sha" = "cfaef8262e8f6d2fd4234f7f4c502d4c94017a550926db90a4932255f96794f2"
           gh release create v0.1.21 --repo maamontov/1bitwave --verify-tag \
             --title "1BITWAVE 0.1.21 — Английский интерфейс, обучение и бесконечный режим" --notes-file NOTES.md \
             dist/1BITWAVE.apk dist/1BITWAVE.html dist/1BITWAVE-linux-x86_64.zip \
