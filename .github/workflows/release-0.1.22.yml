@@ -1,0 +1,43 @@
+name: Публикация 1BITWAVE 0.1.22
+on:
+  push:
+    branches: [feature/release-0.1.22-ce08776]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Получить проверенную ветку в формате SHA-256
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/release-0.1.22-ce08776
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить контрольные суммы
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS-0.1.22.txt
+      - name: Опубликовать проверенные сборки
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag_ref=$(gh api repos/maamontov/1bitwave/git/ref/tags/v0.1.22)
+          tag_sha=$(printf '%s' "$tag_ref" | jq -r .object.sha)
+          tag_type=$(printf '%s' "$tag_ref" | jq -r .object.type)
+          if [ "$tag_type" = tag ]; then
+            tag_sha=$(gh api "repos/maamontov/1bitwave/git/tags/$tag_sha" --jq .object.sha)
+          fi
+          test "$tag_sha" = "ce08776e5d54725545a5807fad22aa83bfa4af02620b4a89a7a17b022dca995c"
+          if gh release view v0.1.22 --repo maamontov/1bitwave >/dev/null 2>&1; then
+            echo 'Релиз уже существует'
+            exit 1
+          fi
+          gh release create v0.1.22 --repo maamontov/1bitwave --verify-tag \
+            --title "1BITWAVE 0.1.22 — Горизонтальный режим" --notes-file NOTES.md \
+            dist/1BITWAVE.apk dist/1BITWAVE.html dist/1BITWAVE-linux-x86_64.zip \
+            dist/1BITWAVE-windows-x86_64.zip dist/1BITWAVE-macos-universal.zip \
+            dist/1BITWAVE-web.zip dist/SHA256SUMS-0.1.22.txt
