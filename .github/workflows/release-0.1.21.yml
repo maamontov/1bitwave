@@ -1,0 +1,39 @@
+name: Публикация 1BITWAVE 0.1.21
+on:
+  push:
+    branches: [feature/release-0.1.21-cfaef82]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Получить проверенную ветку в формате SHA-256
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/release-0.1.21-cfaef82
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить контрольные суммы
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS-0.1.21.txt
+      - name: Опубликовать проверенные сборки
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag_ref=$(gh api repos/maamontov/1bitwave/git/ref/tags/v0.1.21)
+          tag_sha=$(printf '%s' "$tag_ref" | jq -r .object.sha)
+          tag_type=$(printf '%s' "$tag_ref" | jq -r .object.type)
+          if [ "$tag_type" = tag ]; then
+            tag_sha=$(gh api "repos/maamontov/1bitwave/git/tags/$tag_sha" --jq .object.sha)
+          fi
+          test "$tag_sha" = "cfaef8219d85827ba44c0037722d55d21f3c0f04ffd107438a0e7be6422e5a96"
+          gh release create v0.1.21 --repo maamontov/1bitwave --verify-tag \
+            --title "1BITWAVE 0.1.21 — Английский интерфейс, обучение и бесконечный режим" --notes-file NOTES.md \
+            dist/1BITWAVE.apk dist/1BITWAVE.html dist/1BITWAVE-linux-x86_64.zip \
+            dist/1BITWAVE-windows-x86_64.zip dist/1BITWAVE-macos-universal.zip \
+            dist/1BITWAVE-web.zip dist/SHA256SUMS-0.1.21.txt
