@@ -1,0 +1,106 @@
+name: Обновление документов 1BITWAVE 0.1.21
+on:
+  push:
+    branches: [feature/docs-release-0.1.21-719c7db]
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Получить проверенную ветку
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/docs-release-0.1.21-719c7db
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить и заменить два вложения с резервными копиями
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil, subprocess, tempfile, zipfile
+
+          repo = 'maamontov/1bitwave'
+          tag = 'v0.1.21'
+          names = ['1BITWAVE-web.zip', 'SHA256SUMS-0.1.21.txt']
+          old_hashes = ['1a704ce07a0d78356d4306627bbf3e422b7af1b2b34ec31262e7c2a4b3c691a4', '8a7501271852f8fd536109038606ef0ba4dd3e80a4ebc2d481d40ced150ab79d']
+          new_hashes = ['4536da32fec7e69e04435cf9e7f2bc326f70a91936e1dccc0958224830db4146', '5e916091129f248466ab1ea6b06d0ec4f248533a589a0e2a45995358c2794be7']
+          docs = ['store/support.html', 'store/support-en.html', 'store/privacy.html', 'store/privacy-en.html']
+          def gh(*args):
+              return subprocess.check_output(['gh', *args], text=True)
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          def release():
+              return json.loads(gh('api', f'repos/{repo}/releases/tags/{tag}'))
+          def assets():
+              return {a['name']: a for a in release()['assets']}
+          def rename(asset_id, name):
+              gh('api', '-X', 'PATCH', f'repos/{repo}/releases/assets/{asset_id}', '-f', f'name={name}')
+          def check(asset, expected):
+              assert asset['state'] == 'uploaded' and asset['digest'] == 'sha256:' + expected
+
+          r = release()
+          assert r.get('immutable') is False and not r['draft']
+          original = {a['name']: a for a in r['assets']}
+          for name, old, new in zip(names, old_hashes, new_hashes):
+              check(original[name], old)
+              assert digest(pathlib.Path('dist') / name) == new
+          with tempfile.TemporaryDirectory() as tmp:
+              tmp = pathlib.Path(tmp)
+              for name, old in zip(names, old_hashes):
+                  gh('release', 'download', tag, '--repo', repo, '--pattern', name, '--dir', str(tmp))
+                  assert digest(tmp / name) == old
+              with zipfile.ZipFile(tmp / names[0]) as before, zipfile.ZipFile(pathlib.Path('dist') / names[0]) as after:
+                  assert before.namelist() == after.namelist()
+                  for n in before.namelist():
+                      if n in docs:
+                          assert after.read(n) == pathlib.Path(n).read_bytes()
+                          assert b'hello@pushmain.ru' in after.read(n)
+                      else:
+                          assert before.read(n) == after.read(n), n
+              old_sums = (tmp / names[1]).read_text()
+              assert old_sums.count(old_hashes[0]) == 1
+              assert old_sums.replace(old_hashes[0], new_hashes[0]) == (pathlib.Path('dist') / names[1]).read_text()
+              temporary = ['1BITWAVE-web.docs-719c7db.zip', 'SHA256SUMS-0.1.21.docs-719c7db.txt']
+              backups = ['1BITWAVE-web.backup-719c7db.zip', 'SHA256SUMS-0.1.21.backup-719c7db.txt']
+              current = assets()
+              assert not any(n in current for n in temporary + backups)
+              for name, temp in zip(names, temporary):
+                  shutil.copyfile(pathlib.Path('dist') / name, tmp / temp)
+                  gh('release', 'upload', tag, str(tmp / temp), '--repo', repo)
+              current = assets()
+              for temp, new in zip(temporary, new_hashes):
+                  check(current[temp], new)
+              new_ids = [current[n]['id'] for n in temporary]
+              old_ids = [original[n]['id'] for n in names]
+              try:
+                  for asset_id, backup in zip(old_ids, backups):
+                      rename(asset_id, backup)
+                  for asset_id, name in zip(new_ids, names):
+                      rename(asset_id, name)
+                  current = assets()
+                  for name, new in zip(names, new_hashes):
+                      check(current[name], new)
+              except Exception:
+                  # Restore original names without deleting any content.
+                  for asset_id, temp in zip(new_ids, temporary):
+                      try: rename(asset_id, temp)
+                      except Exception: pass
+                  for asset_id, name in zip(old_ids, names):
+                      try: rename(asset_id, name)
+                      except Exception: pass
+                  raise
+              for asset_id in old_ids:
+                  gh('api', '-X', 'DELETE', f'repos/{repo}/releases/assets/{asset_id}')
+              current = assets()
+              assert set(current) == set(original)
+              for name, new in zip(names, new_hashes):
+                  check(current[name], new)
+              for name in set(original) - set(names):
+                  assert current[name]['id'] == original[name]['id']
+              print('Два вложения обновлены, остальные сохранены.')
+          PY
