@@ -1,0 +1,40 @@
+name: Публикация 1BITWAVE 1.1.0
+on:
+  push:
+    branches: [feature/release-1.1.0]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Получить проверенную ветку
+        run: |
+          set -eu
+          git init --object-format=sha256
+          git remote add origin https://github.com/maamontov/1bitwave.git
+          git fetch --no-tags --depth=1 origin refs/heads/feature/release-1.1.0
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Проверить контрольные суммы
+        run: |
+          (cd dist && sha256sum --strict -c SHA256SUMS-1.1.0.txt)
+          (cd screenshots && sha256sum --strict -c SCREENSHOTS.sha256)
+      - name: Опубликовать выпуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag_sha=$(gh api repos/maamontov/1bitwave/git/ref/tags/v1.1.0 --jq .object.sha)
+          test "$tag_sha" = "$GITHUB_SHA"
+          if gh release view v1.1.0 --repo maamontov/1bitwave >/dev/null 2>&1; then
+            echo 'Релиз уже существует'
+            exit 1
+          fi
+          gh release create v1.1.0 --repo maamontov/1bitwave --verify-tag \
+            --title "1BITWAVE 1.1.0 — Новые испытания" --notes-file NOTES.md \
+            dist/1BITWAVE.apk dist/1BITWAVE.html dist/1BITWAVE-linux-x86_64.zip \
+            dist/1BITWAVE-windows-x86_64.zip dist/1BITWAVE-macos-universal.zip \
+            dist/1BITWAVE-web.zip dist/SHA256SUMS-1.1.0.txt \
+            screenshots/SCREENSHOTS.sha256 screenshots/*.png
